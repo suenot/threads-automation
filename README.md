@@ -59,6 +59,8 @@ The unique `(account, request_id)` stores normalized arguments, exact caption an
 
 Automatic confirmation keeps Camoufox open until the command's `--timeout-seconds` deadline because video processing can continue after the composer closes. It requires a causal mutating Threads creation response containing a single matching video author, exact caption and post code, followed by an independent read of that exact post. Its own permalink identifies the post container; author, full normalized caption and video must all be inside it. A profile-feed difference alone is insufficient. Unknown response shapes or redirected/ambiguous target pages produce `uncertain` with no guessed request URL.
 
+The private request diagnostics include `creation-phases.jsonl` with mutation operation names, endpoint paths, HTTP statuses, public post URLs and safe error codes. They never include request bodies, headers, cookies or response text. An explicit posting error still leaves a submitted request `uncertain` until the specific post is checked.
+
 After manually checking the specific post's author, video, complete text, AI label and Public visibility, reconcile its exact URL:
 
 ```sh

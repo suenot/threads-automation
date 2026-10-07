@@ -95,6 +95,31 @@ async def test_confirmation_waits_for_creation_response_after_composer_closes(tm
     assert await adapter.confirm(set(), ACCOUNT, CAPTION) == POST
     await response
     assert verified == [POST] and adapter.post_url == POST
+    phases = (tmp_path / 'creation-phases.jsonl').read_text()
+    assert 'CreateThreadMutation' in phases and POST in phases
+    assert 'Exact campaign text' not in phases
+
+
+async def test_explicit_creation_error_is_redacted_and_does_not_confirm(tmp_path):
+    adapter = ThreadsEditor(object(), {}, tmp_path)
+    adapter.account = ACCOUNT
+    adapter.caption = CAPTION
+    class Request:
+        method = 'POST'
+        post_data = 'fb_api_req_friendly_name=CreateThreadMutation&secret=hidden'
+    class Response:
+        request = Request()
+        url = 'https://www.threads.com/api/graphql?token=hidden'
+        status = 400
+        async def text(self):
+            return '{"errors":[{"code":"MEDIA_REJECTED","message":"private detail"}]}'
+    await adapter.capture_creation(Response())
+    with pytest.raises(PublishError, match='MEDIA_REJECTED'):
+        await adapter.confirm(set(), ACCOUNT, CAPTION)
+    assert adapter.post_url is None
+    phases = (tmp_path / 'creation-phases.jsonl').read_text()
+    assert 'MEDIA_REJECTED' in phases
+    assert 'hidden' not in phases and 'private detail' not in phases
 
 
 async def test_real_adapter_never_repeats_final_click(tmp_path):

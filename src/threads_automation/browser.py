@@ -154,7 +154,13 @@ class ThreadsEditor:
         self.creation_tasks = []
         self.creation_urls = set()
         self.creation_ready = asyncio.Event()
+        self.creation_error = None
         self.caption = None
+
+    def record_creation_phase(self, summary):
+        path = self.diagnostics / "creation-phases.jsonl"
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(summary, sort_keys=True) + "\n")
 
     async def screenshot(self, name="last-failure.png"):
         if self.page and not self.page.is_closed():
@@ -245,7 +251,7 @@ class ThreadsEditor:
         await self.button.click(trial=True)
 
     async def capture_creation(self, response):
-        """Read only the causal mutating response, without logging request/session data."""
+        """Record safe mutation phases and read only causal creation results."""
         try:
             request = response.request
             endpoint = urlsplit(response.url)
@@ -256,16 +262,40 @@ class ThreadsEditor:
             operation = operation or (await request.header_value("x-fb-friendly-name") or "")
             mutation = bool(re.search(r"(?:Create|Publish|Configure).*?(?:Thread|Post|Media)", operation, re.I))
             api_creation = bool(re.fullmatch(r"/api/v1/media/configure(?:_to_thread)?/?", endpoint.path))
-            if not (mutation or api_creation) or response.status != 200:
+            if not (mutation or api_creation):
                 return
-            raw = await response.text()
-            payload = json.loads(raw.removeprefix("for (;;);"))
-            handle = urlsplit(self.account["profile_url"]).path.lstrip("/@")
-            self.creation_urls.update(created_post_urls(payload, handle, self.caption))
-            if self.creation_urls:
-                self.creation_ready.set()
+            summary = {"path": endpoint.path, "status": response.status,
+                       "operation": operation if re.fullmatch(r"[A-Za-z0-9_]{1,100}", operation) else "unknown"}
+            try:
+                raw = await response.text()
+                payload = json.loads(raw.removeprefix("for (;;);"))
+                if isinstance(payload, dict):
+                    handle = urlsplit(self.account["profile_url"]).path.lstrip("/@")
+                    urls = created_post_urls(payload, handle, self.caption) if response.status == 200 else set()
+                    self.creation_urls.update(urls)
+                    summary["post_urls"] = sorted(urls)
+                    errors = payload.get("errors") or payload.get("error")
+                    if isinstance(errors, list):
+                        errors = errors[0] if errors else None
+                    if isinstance(errors, dict):
+                        code = errors.get("code", errors.get("error_code"))
+                        summary["error_code"] = str(code) if isinstance(code, int) or (isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}", code)) else "unknown"
+                        self.creation_error = summary["error_code"]
+                    elif response.status >= 400:
+                        self.creation_error = f"HTTP_{response.status}"
+                else:
+                    summary["result_shape"] = type(payload).__name__
+            except Exception:
+                summary["parse_failed"] = True
+            finally:
+                try:
+                    self.record_creation_phase(summary)
+                except OSError:
+                    pass
+                if self.creation_urls or self.creation_error:
+                    self.creation_ready.set()
         except Exception:
-            # Unknown operation/response shapes cannot establish success.
+            # Missing diagnostics cannot establish success or trigger another Post.
             return
 
     async def submit(self):
@@ -322,6 +352,8 @@ class ThreadsEditor:
         # browser alive until the command's configured deadline; never click again.
         if not self.creation_urls:
             await self.creation_ready.wait()
+        if self.creation_error and not self.creation_urls:
+            raise PublishError("POSTING_ERROR", f"Threads returned a posting error ({self.creation_error}); inspect this request before reconciliation.", 4)
         if self.creation_tasks:
             await asyncio.gather(*self.creation_tasks, return_exceptions=True)
         if len(self.creation_urls) != 1:
