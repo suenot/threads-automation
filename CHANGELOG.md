@@ -4,6 +4,12 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-10-08
+
+### Fixed
+
+- Keep the browser open for causal video creation confirmation until the configured command deadline instead of ending the wait five minutes after composer closure.
+
 ## [1.0.0] - 2026-10-07
 
 ### Added

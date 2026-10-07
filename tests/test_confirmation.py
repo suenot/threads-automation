@@ -42,16 +42,16 @@ class Page:
         pass
 
 
-async def test_unrelated_feed_delta_cannot_confirm_or_save_request_url(tmp_path, monkeypatch):
-    monkeypatch.setattr('threads_automation.browser.CREATION_TIMEOUT_SECONDS', 0.01)
+async def test_unrelated_feed_delta_cannot_confirm_or_save_request_url(tmp_path):
     adapter = ThreadsEditor(object(), {}, tmp_path)
     adapter.page = Page()
     async def forbidden(*_):
         raise AssertionError("Profile delta must not establish causal success")
     adapter.existing_urls = forbidden
-    with pytest.raises(PublishError) as error:
-        await adapter.confirm(set(), ACCOUNT, CAPTION)
-    assert error.value.code == "CREATION_UNVERIFIED" and adapter.post_url is None
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.01):
+            await adapter.confirm(set(), ACCOUNT, CAPTION)
+    assert adapter.post_url is None
 
 
 async def test_failed_target_verification_does_not_assign_request_url(tmp_path):

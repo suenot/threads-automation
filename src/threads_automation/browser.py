@@ -13,7 +13,6 @@ RUNTIME = {"camoufox": "0.5.7", "playwright": "1.60.0"}
 BROWSER_BUILD = "official/156.0.1-beta.34"
 HOME = "https://www.threads.com/"
 ADAPTER_REVISION = "threads-web-1"
-CREATION_TIMEOUT_SECONDS = 300
 
 def stable_fingerprint(path: Path):
     from camoufox.fingerprints import generate_fingerprint
@@ -319,14 +318,10 @@ class ThreadsEditor:
             await page.close()
 
     async def confirm(self, before, account, caption):
-        await self.page.get_by_role("dialog").wait_for(state="hidden", timeout=120000)
-        # Composer closure precedes background video upload. Keep the browser
-        # alive for responses that arrive after it closes; never click again.
+        # Video processing can continue after the composer closes. Keep the
+        # browser alive until the command's configured deadline; never click again.
         if not self.creation_urls:
-            try:
-                await asyncio.wait_for(self.creation_ready.wait(), CREATION_TIMEOUT_SECONDS)
-            except TimeoutError:
-                raise PublishError("CREATION_UNVERIFIED", "No matching causal creation response arrived within five minutes; inspect and reconcile this request manually.", 4) from None
+            await self.creation_ready.wait()
         if self.creation_tasks:
             await asyncio.gather(*self.creation_tasks, return_exceptions=True)
         if len(self.creation_urls) != 1:
