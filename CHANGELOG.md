@@ -4,6 +4,19 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Known defect
+
+- Threads publishes the account's *previous* video under the current post's
+  text. Observed twice on 2026-10-15: a Montserrat text went out with the
+  41.7-second Key West film, and the Key West word-quiz text that followed
+  went out with the 42.6-second Montserrat film. In both runs the copied
+  upload matched its source by sha256, the composer's own preview was the
+  correct file, and the new duration/dimension check passed, so the
+  substitution happens after the single Post click, not in the editor. No
+  pre-submit check can catch it. Until the upload's own completion is
+  observed and the published post's media is read back, treat Threads
+  publication as unverified and inspect every post by eye.
+
 ### Fixed
 
 - Compare the composer's attached video with the probed source file before
