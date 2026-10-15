@@ -4,6 +4,14 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Fixed
+
+- Compare the composer's attached video with the probed source file before
+  Post, by duration within 0.3 s and by exact pixel dimensions, and stop with
+  `MEDIA_MISMATCH`. The earlier check only required a playable blob-backed
+  preview, so on 2026-10-15 a post went out with this campaign's text above
+  the previous campaign's video and every pre-submit check passed.
+
 ## [1.0.2] - 2026-10-08
 
 ### Fixed

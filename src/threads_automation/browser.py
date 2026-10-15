@@ -8,6 +8,7 @@ import re
 import sys
 from urllib.parse import parse_qs, urljoin, urlsplit
 from .errors import PublishError
+from .media import probe_video
 from .state import private_dir
 RUNTIME = {"camoufox": "0.5.7", "playwright": "1.60.0"}
 BROWSER_BUILD = "official/156.0.1-beta.34"
@@ -201,6 +202,7 @@ class ThreadsEditor:
         return await one(self.page.get_by_role("dialog").filter(visible=True), "Threads composer")
 
     async def prepare(self, video, caption, privacy, ai_generated):
+        self.expected_media = probe_video(Path(video))
         dialog = await self.dialog()
         editor = await one(dialog.get_by_role("textbox"), "post text editor")
         # Threads' Lexical editor duplicates Playwright fill/insertText in the
@@ -240,6 +242,18 @@ class ThreadsEditor:
         media = await video.evaluate("v=>({duration:v.duration,width:v.videoWidth,height:v.videoHeight,src:v.currentSrc})")
         if not media["duration"] > 0 or not media["width"] > 0 or not media["height"] > 0 or not media["src"].startswith("blob:"):
             raise PublishError("MEDIA_NOT_READY", "A playable local video preview was not confirmed.", 3)
+        # "A playable video" is not the same as "the requested video". On
+        # 15 October 2026 the composer presented the previous campaign's
+        # 41.7-second Key West film while this campaign's text stood above it,
+        # and every check here passed, because none of them looked at which
+        # video it was. The attached preview must match the probed file.
+        expected = self.expected_media
+        if abs(media["duration"] - expected["duration"]) > 0.3:
+            raise PublishError("MEDIA_MISMATCH",
+                               f"Composer holds a {media['duration']:.2f}s video; the requested file is {expected['duration']:.2f}s.", 3)
+        if (media["width"], media["height"]) != (expected["width"], expected["height"]):
+            raise PublishError("MEDIA_MISMATCH",
+                               f"Composer holds a {media['width']}x{media['height']} video; the requested file is {expected['width']}x{expected['height']}.", 3)
         ai_marker = dialog.get_by_text("AI content", exact=True).locator("xpath=self::*[not(ancestor-or-self::*[@role='textbox'])]")
         if ai_generated:
             await (await one(ai_marker, "enabled AI content marker")).wait_for(state="visible")

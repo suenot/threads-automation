@@ -55,6 +55,10 @@ def probe_video(path: Path):
             raise PublishError("INVALID_MEDIA", "Video must contain H.264/H.265, positive duration and dimensions.")
         if "mov" not in document["format"]["format_name"].split(","):
             raise PublishError("INVALID_MEDIA", "Video bytes must be an MP4/MOV container.")
+        # Returned so the composer can compare what Threads actually holds
+        # against the file that was handed to it.
+        return {"duration": float(document["format"]["duration"]),
+                "width": int(video["width"]), "height": int(video["height"])}
     except FileNotFoundError as exc:
         raise PublishError("FFPROBE_MISSING", "Install ffmpeg (ffprobe) before publishing.", 3) from exc
     except (subprocess.SubprocessError, ValueError, KeyError, StopIteration, TypeError) as exc:
