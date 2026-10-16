@@ -163,6 +163,7 @@ class ThreadsEditor:
         self.creation_ready = asyncio.Event()
         self.creation_error = None
         self.caption = None
+        self.observed = 0
         self.expected_media = None
         self.expected_size = None
         self.upload_tasks = []
@@ -351,10 +352,22 @@ class ThreadsEditor:
             operation = operation or (await request.header_value("x-fb-friendly-name") or "")
             mutation = bool(re.search(r"(?:Create|Publish|Configure).*?(?:Thread|Post|Media)", operation, re.I))
             api_creation = bool(re.fullmatch(r"/api/v1/media/configure(?:_to_thread)?/?", endpoint.path))
+            named = operation if re.fullmatch(r"[A-Za-z0-9_]{1,100}", operation) else "unknown"
             if not (mutation or api_creation):
+                # The 16 October publish produced no creation response under
+                # these two patterns, so the endpoint that creates a post is
+                # not yet known. Record the shape of post-click traffic —
+                # path, status and operation name, never a body — so the next
+                # run names it instead of leaving the request uncertain again.
+                if self.submitted and self.observed < 40 and (endpoint.path.startswith("/api/") or "graphql" in endpoint.path):
+                    self.observed += 1
+                    try:
+                        self.record_creation_phase({"phase": "post-click", "path": endpoint.path,
+                                                    "status": response.status, "operation": named})
+                    except OSError:
+                        pass
                 return
-            summary = {"path": endpoint.path, "status": response.status,
-                       "operation": operation if re.fullmatch(r"[A-Za-z0-9_]{1,100}", operation) else "unknown"}
+            summary = {"path": endpoint.path, "status": response.status, "operation": named}
             try:
                 raw = await response.text()
                 payload = json.loads(raw.removeprefix("for (;;);"))
@@ -412,25 +425,41 @@ class ThreadsEditor:
             permalink = page.locator('a[href="' + path + '"]:not([aria-label="Column title"])').filter(visible=True)
             await permalink.first.wait_for(state="visible", timeout=30000)
             container = permalink.locator("xpath=ancestor::*[@data-pressable-container='true'][1]")
+            # Threads renders the permalink before the post container it sits
+            # in, so the ancestor must be waited for rather than counted at once.
+            await container.first.wait_for(state="visible", timeout=30000)
             container = await one(container, "exact target post container")
             handle = urlsplit(account["profile_url"]).path.lstrip("/@")
             author = await one(container.get_by_role("link", name=handle, exact=True), "target post author")
             if urljoin(HOME, await author.get_attribute("href") or "").rstrip("/") != account["profile_url"]:
                 raise PublishError("POST_AUTHOR_UNVERIFIED", "Target post author link was not confirmed.", 4)
             spans = container.locator('span[dir="auto"]').locator("xpath=self::*[not(ancestor::a) and not(ancestor::*[@role='button'])]")
-            texts = await spans.all_inner_texts()
-            expected = " ".join(caption.split())
-            if (expected and sum(" ".join(text.split()) == expected for text in texts) != 1) or (not expected and any(text.strip() for text in texts)):
-                raise PublishError("POST_CAPTION_UNVERIFIED", "The target post does not have the complete exact normalized caption.", 4)
+            texts = [" ".join(text.split()) for text in await spans.all_inner_texts()]
+            # The composer takes one block of text, but the published post
+            # renders each paragraph as its own span, between the timestamp and
+            # the reply controls. The request's paragraphs must therefore appear
+            # in order, unbroken and exactly once, rather than in a single span.
+            wanted = [" ".join(part.split()) for part in caption.split("\n") if part.strip()]
+            if wanted:
+                runs = sum(texts[index:index + len(wanted)] == wanted for index in range(len(texts) - len(wanted) + 1))
+                if runs != 1:
+                    raise PublishError("POST_CAPTION_UNVERIFIED", "The target post does not have the complete exact normalized caption.", 4)
+            elif any(texts):
+                raise PublishError("POST_CAPTION_UNVERIFIED", "The target post carries text although none was requested.", 4)
             video = await one(container.locator("video").filter(visible=True), "target post video")
-            await video.evaluate("""async v => {
-                if (v.readyState < 2 || !v.duration) await new Promise((resolve, reject) => {
-                    const timer=setTimeout(()=>reject(Error('Video not ready')),30000);
-                    v.addEventListener('loadeddata',()=>{clearTimeout(timer);resolve()},{once:true});
-                });
-            }""")
-            media = await video.evaluate("v=>({duration:v.duration,width:v.videoWidth,height:v.videoHeight})")
-            if not media["duration"] > 0 or min(media["width"], media["height"]) <= 0:
+            # The feed remounts the player while it loads, so an element that
+            # answered once can answer NaN a moment later. Read it until the
+            # metadata is actually there instead of trusting a single reply.
+            media = None
+            for _ in range(15):
+                try:
+                    media = await video.evaluate("v=>({duration:v.duration,width:v.videoWidth,height:v.videoHeight})")
+                except Exception:
+                    media = None
+                if media and media["duration"] > 0 and min(media["width"], media["height"]) > 0:
+                    break
+                await page.wait_for_timeout(2000)
+            if not media or not media["duration"] > 0 or min(media["width"], media["height"]) <= 0:
                 raise PublishError("POST_MEDIA_UNVERIFIED", "Target post video metadata was not confirmed.", 4)
             # The 15 October substitution was visible only here: the published
             # post carried the previous campaign's film under this text. Threads

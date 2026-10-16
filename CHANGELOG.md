@@ -14,8 +14,11 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
   correct file, and the new duration/dimension check passed, so the
   substitution happens after the single Post click, not in the editor. No
   pre-submit check can catch it. Both halves of the answer are now in place
-  (see below), but no post has been published through them yet, so treat the
-  next Threads publication as the acceptance run and inspect its post by eye.
+  (see below). The first publication through them, `closer-than-la-map` on
+  2026-10-16, carried its own video: the upload reported 74,623,491 bytes,
+  the exact size of the requested file, and the published post read back as
+  32.81 s at 720x1280 against a 32.70 s 1080x1920 source. The substitution did
+  not recur, but one clean run is not yet proof that it cannot.
 
 ### Fixed
 
@@ -35,6 +38,20 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - Refuse to verify a composer or a published post when the requested video was
   never probed (`MEDIA_NOT_PROBED`, `POST_MEDIA_UNVERIFIED`), instead of
   failing on a missing attribute.
+- Read a published post the way Threads renders one. The post container is
+  waited for rather than counted the moment its permalink appears; the text is
+  matched as the ordered paragraphs Threads renders, one span each, instead of
+  expecting the whole caption in a single span; and the player is read until it
+  reports metadata, because the feed remounts it mid-load and a first answer
+  can be `NaN`. Before this, `verify_post` could not confirm any real post.
+
+### Added
+
+- Record path, status and operation name — never a body — for the first 40
+  same-origin API or GraphQL responses after the Post click. The 2026-10-16
+  publication produced no response matching the known creation patterns, so
+  the request stayed `uncertain` although the post was correct and live; the
+  next run will name the endpoint that creates a post.
 
 - Compare the composer's attached video with the probed source file before
   Post, by duration within 0.3 s and by exact pixel dimensions, and stop with

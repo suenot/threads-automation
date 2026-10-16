@@ -178,9 +178,13 @@ async def context(tmp_path_factory):
 
 def article(path="/@caribbeanawesome/post/ABC123", text=CAPTION, video=True):
     import html
+    # Threads renders one span per paragraph, around the post's own controls.
+    spans = "".join(f'<span dir="auto">{html.escape(part)}</span>'
+                    for part in text.split("\n") if part.strip())
     return ('<div data-pressable-container="true"><a href="/@caribbeanawesome">caribbeanawesome</a>'
-            f'<a href="{path}">now</a><span dir="auto">{html.escape(text)}</span>'
-            + ('<video style="width:100px;height:100px"></video>' if video else '') + '</div>')
+            f'<a href="{path}">now</a><span dir="auto">12m</span>{spans}'
+            + ('<video style="width:100px;height:100px"></video>' if video else '')
+            + '<span dir="auto">No replies yet</span></div>')
 
 
 async def target(context, markup, redirect=False, upload=FINISHED_UPLOAD):
