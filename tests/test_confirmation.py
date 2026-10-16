@@ -1,6 +1,8 @@
 import asyncio
+import json
 import os
 from pathlib import Path
+import subprocess
 
 import pytest
 import pytest_asyncio
@@ -12,6 +14,20 @@ PROFILE = "https://www.threads.com/@caribbeanawesome"
 POST = PROFILE + "/post/ABC123"
 ACCOUNT = {"profile_url": PROFILE, "display_name": "Caribbean Awesome"}
 CAPTION = "Exact campaign text.\n\n#WordOrigins"
+# What the module browser fixture makes every <video> element report.
+STUB_MEDIA = {"duration": 38.1, "width": 1080, "height": 1920}
+FINISHED_UPLOAD = '{"status":"ok","upload_id":"176000000"}'
+
+
+def fixture_video(path: Path):
+    """A real one-second H.264 file, because prepare probes the bytes."""
+    try:
+        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=blue:s=1080x1920:d=1",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-t", "1", str(path)],
+                       capture_output=True, check=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("ffmpeg is required to build a controlled upload fixture")
+    return path
 
 
 def result_payload(**changes):
@@ -167,10 +183,12 @@ def article(path="/@caribbeanawesome/post/ABC123", text=CAPTION, video=True):
             + ('<video style="width:100px;height:100px"></video>' if video else '') + '</div>')
 
 
-async def target(context, markup, redirect=False):
+async def target(context, markup, redirect=False, upload=FINISHED_UPLOAD):
     await context.unroute("https://www.threads.com/**")
     async def handler(route):
-        if redirect and route.request.url == POST:
+        if "/rupload_igvideo/" in route.request.url:
+            await route.fulfill(content_type="application/json", body=upload)
+        elif redirect and route.request.url == POST:
             await route.fulfill(status=302, headers={"location": PROFILE + "/post/OTHER"})
         else:
             await route.fulfill(content_type="text/html", body="<!doctype html><html><body>" + markup + "</body></html>")
@@ -181,6 +199,7 @@ async def target(context, markup, redirect=False):
 async def test_target_post_accepts_complete_text_and_its_own_video(context, tmp_path):
     await target(context, article())
     adapter = ThreadsEditor(context, {}, tmp_path)
+    adapter.expected_media = dict(STUB_MEDIA)
     assert await adapter.verify_post(POST, ACCOUNT, CAPTION) == POST
 
 
@@ -189,6 +208,7 @@ async def test_target_post_accepts_complete_text_and_its_own_video(context, tmp_
 async def test_reply_or_recommendation_cannot_supply_target_caption_or_video(context, tmp_path, own_text, own_video):
     await target(context, article(text=own_text, video=own_video) + article(path="/@caribbeanawesome/post/REPLY"))
     adapter = ThreadsEditor(context, {}, tmp_path)
+    adapter.expected_media = dict(STUB_MEDIA)
     with pytest.raises(PublishError):
         await adapter.verify_post(POST, ACCOUNT, CAPTION)
 
@@ -219,6 +239,8 @@ async def test_caption_cannot_masquerade_as_ai_label(context, tmp_path, monkeypa
         await page.locator('video').evaluate("v=>Object.defineProperty(v,'currentSrc',{get:()=> 'blob:test-video'})")
         adapter = ThreadsEditor(context, {}, tmp_path)
         adapter.page = page
+        adapter.expected_media = dict(STUB_MEDIA)
+        adapter.upload_confirmed = True
         await adapter.verify(ACCOUNT, "AI content", "public", ai_generated)
         assert adapter.button is not None and not adapter.submitted
     finally:
@@ -245,10 +267,14 @@ async def test_keyboard_preparation_keeps_one_exact_caption(context, tmp_path):
     page = await context.new_page()
     try:
         await page.goto(POST)
-        video = tmp_path / "upload.mp4"
-        video.write_bytes(b"controlled upload fixture")
+        video = fixture_video(tmp_path / "upload.mp4")
         adapter = ThreadsEditor(context, {}, tmp_path / "diagnostics")
         adapter.page = page
+        # The real page uploads the chosen file itself; model that one request.
+        await page.locator('input[type="file"]').evaluate(
+            """(e, size) => e.addEventListener('change', () => fetch('/rupload_igvideo/fixture', {
+                 method: 'POST', headers: {'X-Entity-Length': String(size)}, body: 'bytes'}))""",
+            video.stat().st_size)
         # Model the observed Lexical bug for a bulk insertText input. Native
         # per-character typing remains single; live acceptance checks newlines.
         await page.get_by_role("textbox").evaluate("""e => e.addEventListener('input', event => {
@@ -257,6 +283,8 @@ async def test_keyboard_preparation_keeps_one_exact_caption(context, tmp_path):
         caption = " ".join(CAPTION.split())
         await adapter.prepare(video, caption, "public", False)
         assert await page.get_by_role("textbox").inner_text() == caption
+        # Post is only reachable once the platform itself reported the upload.
+        assert adapter.upload_confirmed and adapter.upload_lengths == {video.stat().st_size}
     finally:
         await page.close()
 
@@ -269,3 +297,82 @@ async def test_profile_baseline_excludes_threads_logo_and_other_author(context, 
     adapter = ThreadsEditor(context, {}, tmp_path)
     adapter.account = ACCOUNT
     assert await adapter.existing_urls() == {POST}
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("upload,code", [('{"offset":5}', "MEDIA_UPLOAD_UNCONFIRMED"),
+                                         ('{"status":"ok"}', "MEDIA_UPLOAD_MISMATCH")])
+async def test_unfinished_or_foreign_upload_blocks_the_post_click(context, tmp_path, upload, code):
+    await target(context, '<div role="dialog"><div role="textbox" contenteditable="true"></div>'
+                 '<input type="file"><video style="width:100px;height:100px"></video></div>', upload=upload)
+    page = await context.new_page()
+    try:
+        await page.goto(POST)
+        video = fixture_video(tmp_path / "upload.mp4")
+        adapter = ThreadsEditor(context, {}, tmp_path / "diagnostics")
+        adapter.page = page
+        adapter.upload_timeout = 5
+        await page.locator('input[type="file"]').evaluate(
+            """e => e.addEventListener('change', () => fetch('/rupload_igvideo/fixture', {
+                 method: 'POST', headers: {'X-Entity-Length': '999'}, body: 'bytes'}))""")
+        with pytest.raises(PublishError) as error:
+            await adapter.prepare(video, "text", "public", False)
+        assert error.value.code == code and not adapter.upload_confirmed
+    finally:
+        await page.close()
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_verify_refuses_post_without_a_finished_upload(context, tmp_path):
+    import threads_automation.browser as browser
+    async def verified(*_):
+        pass
+    for name in ("verify_login", "verify_public"):
+        setattr(browser, "_original_" + name, getattr(browser, name))
+    browser.verify_login, browser.verify_public = verified, verified
+    try:
+        await target(context, '<div role="dialog"><span>caribbeanawesome</span>'
+                     '<div role="textbox" contenteditable="true">text</div>'
+                     '<video style="width:100px;height:100px"></video><button>Post</button></div>')
+        page = await context.new_page()
+        try:
+            await page.goto(POST)
+            await page.locator("video").evaluate("v=>Object.defineProperty(v,'currentSrc',{get:()=> 'blob:test-video'})")
+            adapter = ThreadsEditor(context, {}, tmp_path)
+            adapter.page = page
+            adapter.expected_media = dict(STUB_MEDIA)
+            with pytest.raises(PublishError) as error:
+                await adapter.verify(ACCOUNT, "text", "public", False)
+            assert error.value.code == "MEDIA_UPLOAD_UNCONFIRMED" and adapter.button is None
+        finally:
+            await page.close()
+    finally:
+        browser.verify_login = browser._original_verify_login
+        browser.verify_public = browser._original_verify_public
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("expected,code", [
+    ({"duration": 9.0, "width": 1080, "height": 1920}, "POST_MEDIA_MISMATCH"),
+    ({"duration": 38.1, "width": 1920, "height": 1080}, "POST_MEDIA_MISMATCH"),
+    ({"duration": 38.4, "width": 720, "height": 1280}, None)])
+async def test_published_post_media_is_read_back_and_compared(context, tmp_path, expected, code):
+    """The 15 October substitution was only visible in the published post."""
+    await target(context, article())
+    adapter = ThreadsEditor(context, {}, tmp_path)
+    adapter.expected_media = expected
+    if code is None:
+        assert await adapter.verify_post(POST, ACCOUNT, CAPTION) == POST
+    else:
+        with pytest.raises(PublishError) as error:
+            await adapter.verify_post(POST, ACCOUNT, CAPTION)
+        assert error.value.code == code
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_unprobed_media_cannot_confirm_a_published_post(context, tmp_path):
+    await target(context, article())
+    adapter = ThreadsEditor(context, {}, tmp_path)
+    with pytest.raises(PublishError) as error:
+        await adapter.verify_post(POST, ACCOUNT, CAPTION)
+    assert error.value.code == "POST_MEDIA_UNVERIFIED"

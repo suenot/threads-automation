@@ -14,6 +14,12 @@ RUNTIME = {"camoufox": "0.5.7", "playwright": "1.60.0"}
 BROWSER_BUILD = "official/156.0.1-beta.34"
 HOME = "https://www.threads.com/"
 ADAPTER_REVISION = "threads-web-1"
+# The composer's preview is local; only the platform's own upload endpoint can
+# say that Threads holds these bytes. Video goes to rupload_igvideo, the cover
+# frame to rupload_igphoto, and the host differs between the two surfaces.
+UPLOAD_HOSTS = {"threads.com", "www.threads.com", "threads.net", "www.threads.net",
+                "instagram.com", "www.instagram.com", "i.instagram.com"}
+UPLOAD_PATH = re.compile(r"/rupload_igvideo/[^/]{1,200}/?")
 
 def stable_fingerprint(path: Path):
     from camoufox.fingerprints import generate_fingerprint
@@ -157,6 +163,14 @@ class ThreadsEditor:
         self.creation_ready = asyncio.Event()
         self.creation_error = None
         self.caption = None
+        self.expected_media = None
+        self.expected_size = None
+        self.upload_tasks = []
+        self.upload_lengths = set()
+        self.upload_ready = asyncio.Event()
+        self.upload_error = None
+        self.upload_confirmed = False
+        self.upload_timeout = 180
 
     def record_creation_phase(self, summary):
         path = self.diagnostics / "creation-phases.jsonl"
@@ -203,6 +217,7 @@ class ThreadsEditor:
 
     async def prepare(self, video, caption, privacy, ai_generated):
         self.expected_media = probe_video(Path(video))
+        self.expected_size = Path(video).stat().st_size
         dialog = await self.dialog()
         editor = await one(dialog.get_by_role("textbox"), "post text editor")
         # Threads' Lexical editor duplicates Playwright fill/insertText in the
@@ -214,6 +229,9 @@ class ThreadsEditor:
         await editor.press("Backspace")
         await self.page.keyboard.type(caption, delay=0)
         self.caption = caption
+        # Watch the upload before the file is handed over, so the finished
+        # upload for this request can be required before the Post click.
+        self.page.on("response", lambda response: self.upload_tasks.append(asyncio.create_task(self.capture_upload(response))))
         upload = await one(dialog.locator('input[type="file"]'), "media file input")
         await upload.set_input_files(str(video))
         await dialog.locator("video").wait_for(state="visible", timeout=120000)
@@ -225,6 +243,7 @@ class ThreadsEditor:
             const v = document.querySelector('[role=dialog] video');
             return v && v.readyState >= 2 && v.videoWidth > 0 && v.duration > 0;
         }""", timeout=120000)
+        await self.settle_upload()
 
     async def verify(self, account, caption, privacy, ai_generated):
         await verify_login(self.context, account)
@@ -248,6 +267,8 @@ class ThreadsEditor:
         # and every check here passed, because none of them looked at which
         # video it was. The attached preview must match the probed file.
         expected = self.expected_media
+        if not expected:
+            raise PublishError("MEDIA_NOT_PROBED", "The requested video was not probed before verification; prepare must run first.", 3)
         if abs(media["duration"] - expected["duration"]) > 0.3:
             raise PublishError("MEDIA_MISMATCH",
                                f"Composer holds a {media['duration']:.2f}s video; the requested file is {expected['duration']:.2f}s.", 3)
@@ -259,10 +280,64 @@ class ThreadsEditor:
             await (await one(ai_marker, "enabled AI content marker")).wait_for(state="visible")
         elif await ai_marker.count():
             raise PublishError("AI_LABEL_MISMATCH", "Composer has an unexpected AI content label.", 3)
+        if not self.upload_confirmed:
+            raise PublishError("MEDIA_UPLOAD_UNCONFIRMED", "No finished Threads media upload was observed for this request; Post is not allowed yet.", 3)
         self.button = await one(dialog.get_by_role("button", name="Post", exact=True), "final Post button")
         if await self.button.get_attribute("aria-disabled") == "true" or not await self.button.is_enabled():
             raise PublishError("POST_DISABLED", "Threads Post control is disabled.", 3)
         await self.button.click(trial=True)
+
+    async def capture_upload(self, response):
+        """Record the media upload's own result; a preview is not an upload."""
+        try:
+            endpoint = urlsplit(response.url)
+            if (response.request.method != "POST" or endpoint.hostname not in UPLOAD_HOSTS
+                    or not UPLOAD_PATH.fullmatch(endpoint.path)):
+                return
+            length = await response.request.header_value("x-entity-length")
+            summary = {"phase": "upload", "status": response.status,
+                       "entity_length": int(length) if length and length.isdigit() else None}
+            try:
+                payload = json.loads((await response.text()).removeprefix("for (;;);"))
+            except Exception:
+                payload, summary["parse_failed"] = None, True
+            # An intermediate chunk answers with its offset. Only the final
+            # response carries the upload identity Threads will configure.
+            finished = (response.status == 200 and isinstance(payload, dict)
+                        and (payload.get("status") == "ok" or isinstance(payload.get("upload_id"), str)))
+            summary["finished"] = finished
+            if finished:
+                self.upload_error = None
+                if summary["entity_length"]:
+                    self.upload_lengths.add(summary["entity_length"])
+                self.upload_ready.set()
+            elif response.status >= 400:
+                self.upload_error = f"HTTP_{response.status}"
+                self.upload_ready.set()
+            try:
+                self.record_creation_phase(summary)
+            except OSError:
+                pass
+        except Exception:
+            # A lost observation must never be read as a finished upload.
+            return
+
+    async def settle_upload(self):
+        """Block until Threads has accepted this request's media, or refuse."""
+        try:
+            async with asyncio.timeout(self.upload_timeout):
+                await self.upload_ready.wait()
+        except TimeoutError:
+            raise PublishError("MEDIA_UPLOAD_UNCONFIRMED",
+                               "Threads never reported a finished media upload for this request; the composer preview does not prove the video reached the platform.", 3) from None
+        if self.upload_error:
+            raise PublishError("MEDIA_UPLOAD_FAILED", f"Threads rejected this request's media upload ({self.upload_error}).", 3)
+        # A segmented upload reports one length per segment, a single-request
+        # upload the whole file. Neither may describe a different file.
+        if self.upload_lengths and self.expected_size not in {sum(self.upload_lengths), *self.upload_lengths}:
+            raise PublishError("MEDIA_UPLOAD_MISMATCH",
+                               f"The finished upload carried {sorted(self.upload_lengths)} bytes; this request's file is {self.expected_size} bytes.", 3)
+        self.upload_confirmed = True
 
     async def capture_creation(self, response):
         """Record safe mutation phases and read only causal creation results."""
@@ -357,6 +432,19 @@ class ThreadsEditor:
             media = await video.evaluate("v=>({duration:v.duration,width:v.videoWidth,height:v.videoHeight})")
             if not media["duration"] > 0 or min(media["width"], media["height"]) <= 0:
                 raise PublishError("POST_MEDIA_UNVERIFIED", "Target post video metadata was not confirmed.", 4)
+            # The 15 October substitution was visible only here: the published
+            # post carried the previous campaign's film under this text. Threads
+            # re-encodes, so compare what a re-encode keeps — length and shape.
+            expected = self.expected_media
+            if not expected:
+                raise PublishError("POST_MEDIA_UNVERIFIED", "The requested video was not probed, so the published post's media cannot be compared.", 4)
+            drift = max(0.75, expected["duration"] * 0.02)
+            if abs(media["duration"] - expected["duration"]) > drift:
+                raise PublishError("POST_MEDIA_MISMATCH",
+                                   f"The published post holds a {media['duration']:.2f}s video; this request's file is {expected['duration']:.2f}s.", 4)
+            if abs(media["width"] / media["height"] - expected["width"] / expected["height"]) > 0.02:
+                raise PublishError("POST_MEDIA_MISMATCH",
+                                   f"The published post holds a {media['width']}x{media['height']} video; this request's file is {expected['width']}x{expected['height']}.", 4)
             return url
         finally:
             await page.close()

@@ -13,11 +13,28 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
   upload matched its source by sha256, the composer's own preview was the
   correct file, and the new duration/dimension check passed, so the
   substitution happens after the single Post click, not in the editor. No
-  pre-submit check can catch it. Until the upload's own completion is
-  observed and the published post's media is read back, treat Threads
-  publication as unverified and inspect every post by eye.
+  pre-submit check can catch it. Both halves of the answer are now in place
+  (see below), but no post has been published through them yet, so treat the
+  next Threads publication as the acceptance run and inspect its post by eye.
 
 ### Fixed
+
+- Require this request's own media upload to finish before the Post click.
+  The composer's `blob:` preview is local and proves nothing about what the
+  platform holds, so the adapter now watches `rupload_igvideo` from before the
+  file is handed over, and refuses to post unless a response reported the
+  upload finished (`MEDIA_UPLOAD_UNCONFIRMED`), the platform did not reject it
+  (`MEDIA_UPLOAD_FAILED`), and the uploaded byte count covers the requested
+  file (`MEDIA_UPLOAD_MISMATCH`). A rehearsal on 2026-10-16 recorded one
+  finished upload of 48 528 939 bytes, the exact size of the requested file.
+- Read the published post's video back and compare it with the probed source
+  by duration (2%, at least 0.75 s) and frame shape, stopping with
+  `POST_MEDIA_MISMATCH`. Threads re-encodes, so exact pixel equality is not
+  available here; the 15 October substitution swapped a 9-second film for a
+  41.7-second one and is caught by either comparison.
+- Refuse to verify a composer or a published post when the requested video was
+  never probed (`MEDIA_NOT_PROBED`, `POST_MEDIA_UNVERIFIED`), instead of
+  failing on a missing attribute.
 
 - Compare the composer's attached video with the probed source file before
   Post, by duration within 0.3 s and by exact pixel dimensions, and stop with
