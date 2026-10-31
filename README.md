@@ -4,7 +4,7 @@
 
 ## Install
 
-Use Python 3.12 or 3.13, `uv`, ffmpeg/ffprobe and SSH access to the pinned `metadata-automation` repository.
+Use Python 3.12 or 3.13, `uv`, ffmpeg/ffprobe and the pinned public [`metadata-automation`](https://github.com/suenot/metadata-automation) repository.
 
 ```sh
 uv sync --locked
