@@ -12,7 +12,7 @@ It drives the web page of Threads itself in [Camoufox](https://github.com/daijro
 
 ## Install
 
-Needs Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/). macOS or Linux.
+Needs Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/). macOS or Linux; on Linux also `xvfb`.
 
 ```sh
 git clone https://github.com/suenot/threads-automation
@@ -24,7 +24,7 @@ uv run --locked threads-automation --version
 
 Publishing also needs `ffmpeg`: `ffprobe` inspects the file.
 
-Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser `official/156.0.1-beta.34`, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.3.0 and [metadata-automation](https://github.com/suenot/metadata-automation). An optional `CAMOUFOX_EXECUTABLE_PATH` must identify that paired browser with matching `version.json`. macOS uses ordinary headless mode; Linux `--headless` uses Camoufox's virtual display. Verify startup in the target environment before unattended use.
+Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser `official/156.0.1-beta.34`, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.3.4 and [metadata-automation](https://github.com/suenot/metadata-automation). An optional `CAMOUFOX_EXECUTABLE_PATH` must identify that paired browser with matching `version.json`. macOS uses ordinary headless mode; Linux `--headless` uses Camoufox's virtual display. Verify startup in the target environment before unattended use.
 
 The two commands keep separate browser profiles, so sign in once for each one you use.
 
@@ -56,7 +56,7 @@ uv run threads-automation logout --account main
 | 0 | Done |
 | 2 | Wrong input, or a sign-in is needed |
 | 3 | Failed before anything was sent |
-| 4 | The click on Send happened, but Threads did not confirm it. Look at the conversation; the same request is never sent again |
+| 4 | The click on Send happened, but Threads did not confirm it or the result could not be saved. Look at the conversation; the same request is never sent again |
 
 `messages --before MESSAGE_ID` reads the messages before that one.
 
