@@ -4,6 +4,18 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-25
+
+### Fixed
+
+- Deleting one of the newest conversations no longer reports an old one as new.
+- On a busy account, more than 20 conversations with news at one look are all reported. Before, the rest went by without an event.
+- When a message left and the journal could not be written after that (a full disk), `send` ends with exit code 4 (`SUBMISSION_UNCERTAIN`). Before, it was 3, which means that nothing was sent.
+
+### Changed
+
+- The shared core is inbox-automation 0.3.3. The README says that Linux also needs `xvfb`.
+
 ## [1.1.0] - 2026-12-24
 
 ### Added
