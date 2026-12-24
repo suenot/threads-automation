@@ -4,6 +4,30 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-24
+
+### Added
+
+- Direct messages. The new command `threads-automation` signs in, lists
+  conversations, reads and sends messages, and serves them to an inbox
+  application over a local HTTP API with new-message events. It is built on
+  [inbox-automation](https://github.com/suenot/inbox-automation), the core
+  shared with the packages of other networks, so the API is the same. Reading
+  does not mark a conversation as read. Reading was checked on the live site;
+  a real send was not. See Limits in the README.
+- `human` module, the copy the other packages use, for typing a message key
+  by key with a varying interval.
+- Record path, status and operation name — never a body — for the first 40
+  same-origin API or GraphQL responses after the Post click. The 2026-10-16
+  publication produced no response matching the known creation patterns, so
+  the request stayed `uncertain` although the post was correct and live; the
+  next run will name the endpoint that creates a post.
+- Compare the composer's attached video with the probed source file before
+  Post, by duration within 0.3 s and by exact pixel dimensions, and stop with
+  `MEDIA_MISMATCH`. The earlier check only required a playable blob-backed
+  preview, so on 2026-10-15 a post went out with this campaign's text above
+  the previous campaign's video and every pre-submit check passed.
+
 ### Known defect
 
 - Threads publishes the account's *previous* video under the current post's
@@ -44,20 +68,6 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
   expecting the whole caption in a single span; and the player is read until it
   reports metadata, because the feed remounts it mid-load and a first answer
   can be `NaN`. Before this, `verify_post` could not confirm any real post.
-
-### Added
-
-- Record path, status and operation name — never a body — for the first 40
-  same-origin API or GraphQL responses after the Post click. The 2026-10-16
-  publication produced no response matching the known creation patterns, so
-  the request stayed `uncertain` although the post was correct and live; the
-  next run will name the endpoint that creates a post.
-
-- Compare the composer's attached video with the probed source file before
-  Post, by duration within 0.3 s and by exact pixel dimensions, and stop with
-  `MEDIA_MISMATCH`. The earlier check only required a playable blob-backed
-  preview, so on 2026-10-15 a post went out with this campaign's text above
-  the previous campaign's video and every pre-submit check passed.
 
 ## [1.0.2] - 2026-10-08
 
