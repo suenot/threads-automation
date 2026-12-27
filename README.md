@@ -103,6 +103,8 @@ The journal keeps a digest of each message, not its text.
 
 Checked on the live site with a saved session: finding out who is signed in, listing conversations, reading a conversation page by page, and finding the message field. That inbox held one conversation, with shared posts and no text messages. Text messages, groups, unread conversations and sending were so far checked only in the real browser against an invented page built like the one of Threads.
 
+What was not checked live still needs people with real accounts: [testers wanted](https://github.com/suenot/threads-automation/issues/5).
+
 Text messages of up to 1000 characters in existing conversations. A long message takes about a minute, because it is typed key by key. Attachments are listed by kind; they are not downloaded or sent. Message requests are not listed: accept a request on Threads before answering it. Live chats cannot be answered. The conversation list brings only the newest message of each conversation, so an unread conversation shows 1, however many messages are new.
 
 ## Publishing
